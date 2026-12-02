@@ -64,11 +64,46 @@ if (parseInt(process.versions.node, 10) >= 17 && !/openssl-legacy-provider/.test
   env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --openssl-legacy-provider`.trim()
 }
 
+// 保持彩色输出（stdout 改为管道后，子进程默认不再输出颜色）
+if (process.stdout.isTTY && !env.FORCE_COLOR) env.FORCE_COLOR = '1'
+
+// 服务就绪后自动打开的页面
+const pages = ['savetabs.html', 'options.html']
+
+function openUrl(url) {
+  let cmd, args
+  if (process.platform === 'darwin') [cmd, args] = ['open', [url]]
+  else if (process.platform === 'win32') [cmd, args] = ['cmd', ['/c', 'start', '', url]]
+  else [cmd, args] = ['xdg-open', [url]]
+  spawn(cmd, args, { stdio: 'ignore', detached: true })
+    .on('error', () => console.log(`[dev] 无法自动打开浏览器，请手动访问 ${url}`))
+    .unref()
+}
+
 const cli = require.resolve('@vue/cli-service/bin/vue-cli-service.js', { paths: [root] })
 const child = spawn(process.execPath, [cli, 'serve', ...process.argv.slice(2)], {
   cwd: root,
   env,
-  stdio: 'inherit',
+  stdio: ['inherit', 'pipe', 'inherit'],
+})
+
+// 转发输出，同时从 "Local: http://localhost:xxxx/" 中读取实际地址（端口被占用时会自动换端口）
+let opened = false
+let tail = ''
+child.stdout.on('data', (chunk) => {
+  process.stdout.write(chunk)
+  if (opened) return
+  tail = (tail + chunk.toString()).replace(/\u001b\[[0-9;]*m/g, '').slice(-2000)
+  const m = tail.match(/Local:\s+(https?:\/\/\S+)/)
+  if (m) {
+    opened = true
+    const base = m[1]
+    for (const page of pages) {
+      const url = new URL(page, base).href
+      console.log(`[dev] 打开 ${url}`)
+      openUrl(url)
+    }
+  }
 })
 
 // Ctrl+C 时终端会同时把信号发给子进程，这里等子进程退出后再还原
