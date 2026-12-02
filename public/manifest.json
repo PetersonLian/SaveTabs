@@ -1,8 +1,8 @@
 {
   "name": "__MSG_extension_name__",
   "short_name": "__MSG_extension_short_name__",
-  "manifest_version": 2,
-  "minimum_chrome_version": "89",
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
   "version": "4.2.0",
   "author": "胡镇华",
   "description": "__MSG_extension_description__",
@@ -10,19 +10,17 @@
   "icons": {
     "128": "icons/icon-128.png"
   },
-  "browser_action": {
+  "action": {
     "default_icon": "icons/icon-128.png",
     "default_popup": "savetabs.html"
   },
   "background": {
-    "scripts": [
-      "js/background.js"
-    ]
+    "service_worker": "js/background.js"
   },
   "options_page": "options.html",
   "offline_enabled": true,
   "commands": {
-    "_execute_browser_action": {
+    "_execute_action": {
       "suggested_key": {
         "mac": "Command+Shift+Space",
         "default": "Alt+S"
@@ -64,14 +62,25 @@
     "tabs",
     "storage",
     "unlimitedStorage",
-    "chrome://favicon/",
+    "favicon",
+    "scripting",
+    "offscreen",
     "downloads",
     "history",
     "bookmarks"
   ],
-  "content_security_policy": "script-src 'self' 'sha256-4RS22DYeB7U14dra4KcQYxmwt5HkOInieXK1NUMBmQI='; object-src 'self'",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
   "web_accessible_resources": [
-    "savetabs.html",
-    "options.html"
+    {
+      "resources": [
+        "savetabs.html",
+        "options.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
   ]
 }

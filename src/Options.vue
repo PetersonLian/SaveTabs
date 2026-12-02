@@ -442,7 +442,7 @@ export default {
     },
     popupChange(tip = true) {
       this.localConfig.popup = ! this.localConfig.popup;
-      chrome.browserAction.setPopup({ popup: this.localConfig.popup ? chrome.extension.getURL("savetabs.html") : ''})
+      chrome.action.setPopup({ popup: this.localConfig.popup ? chrome.runtime.getURL("savetabs.html") : ''})
       this.store('local', tip);
     },
     keymapLeftAndRightChange() {

@@ -1,5 +1,13 @@
 import Vue from 'vue'
 
+// MV3 不再支持 chrome://favicon/，改用 _favicon API（需要 "favicon" 权限）
+function faviconUrl(pageUrl, size) {
+  let url = new URL(chrome.runtime.getURL('/_favicon/'));
+  url.searchParams.set('pageUrl', pageUrl);
+  url.searchParams.set('size', String(size));
+  return url.toString();
+}
+
 const tool = {
   install(Vue) {
     // 注入组件选项
@@ -25,7 +33,7 @@ const tool = {
           // 图标为空或者是插件图标则返回缓存图标
           if(icon == '' || icon == undefined || icon.indexOf("chrome-extension://") == 0) {
             let res = url.match(/[a-zA-z-]+:\/\/[^/]+/);
-            return res ? "chrome://favicon/size/"+size+"/"+res[0] : '';
+            return res ? faviconUrl(res[0], size) : '';
           }
 
           // 图片资源直接返回
@@ -39,18 +47,18 @@ const tool = {
 
           // 不安全的网址协议则返回缓存图标
           if( ! (res[1] == 'http' || res[1] == 'https')) {
-            return "chrome://favicon/size/"+size+"/"+res[0];
+            return faviconUrl(res[0], size);
           }
 
           // 不安全的图标则返回缓存图标
           let res2 = icon.match(/([a-zA-z-]+):\/\/[^/]+/);
           if(res2 == null) {
-            return "chrome://favicon/size/"+size+"/"+res[0];
+            return faviconUrl(res[0], size);
           }
 
           // 不安全的图标协议也返回缓存图标
           if( ! (res2[1] == 'http' || res2[1] == 'https')) {
-            return "chrome://favicon/size/"+size+"/"+res[0];
+            return faviconUrl(res[0], size);
           }
 
           // https 协议直接返回
@@ -59,7 +67,7 @@ const tool = {
           if(this.openWay == 'popup') return icon;
 
           // inject 或者不知道状态，为了安全（避免报错），返回缓存图标
-          return "chrome://favicon/size/"+size+"/"+res[0];
+          return faviconUrl(res[0], size);
         },
         getDomain(url) {
           let res = url.match(/[a-zA-z-]+:\/\/([^/]+)/);

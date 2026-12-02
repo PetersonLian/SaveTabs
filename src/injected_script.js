@@ -7,7 +7,7 @@
     })
   ]).then(([config]) => {
     if(config.theme_inject == undefined) {
-      window.open(chrome.extension.getURL("options.html"));
+      window.open(chrome.runtime.getURL("options.html"));
       return;
     }
 
@@ -176,7 +176,7 @@
       height = currentThemeConfig.height_percentage+'%';
     }
 
-    iframe.src = chrome.extension.getURL("savetabs.html");
+    iframe.src = chrome.runtime.getURL("savetabs.html");
     iframe.setAttribute('style', `position: fixed;
                                   ${horizontalPosition};
                                   ${verticalPosition};

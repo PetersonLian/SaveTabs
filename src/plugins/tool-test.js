@@ -712,7 +712,7 @@ const tool = {
       }
     }
 
-    chrome.browserAction = {
+    chrome.action = {
       setPopup: function(options, callback) {
         setTimeout(() => {
           callback != undefined && callback();
@@ -720,10 +720,8 @@ const tool = {
       },
     }
 
-    chrome.extension = {
-      getURL: function() {
-        return 'chrome-extension://hcdhcpnadajoaeigigfdlggelpmnhkkh/savetabs.html';
-      }
+    chrome.runtime.getURL = function(path = '') {
+      return 'chrome-extension://hcdhcpnadajoaeigigfdlggelpmnhkkh/' + String(path).replace(/^\//, '');
     }
 
     chrome.downloads = {

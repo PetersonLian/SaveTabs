@@ -1,3 +1,8 @@
+// MV3 service worker：没有 window / document，空闲时会被回收（内存变量会丢失）
+
+const SAVETABS_URL = chrome.runtime.getURL("savetabs.html");
+const OPTIONS_URL = chrome.runtime.getURL("options.html");
+
 function generate(filename, tabs)
 {
   var href = '';
@@ -33,179 +38,152 @@ ${href}
 
 function download(filename, data)
 {
-  var urlObject = window.URL || window.webkitURL || window;
-  var blob = new Blob([data], {type: "text/html"});
-  var url = urlObject.createObjectURL(blob);
-
+  // service worker 中没有 URL.createObjectURL，改用 data URL
   chrome.downloads.download({
-      url: url,
+      url: 'data:text/html;charset=utf-8,' + encodeURIComponent(data),
       filename: filename,
       //saveAs: false,
   });
 }
 
-// 新建窗口，如果窗口存在，则关闭窗口
-function executeScript({tabId=null, onlyInjection=false, callback=undefined} = {}) {
-  chrome.tabs.executeScript(tabId, { file: "js/injected_script.js" }, () => {
-    // 捕获错误，这样插件就不会显示错误
-    const error = chrome.runtime.lastError;
-    if( ! (error && error.message)) {
-      callback != undefined && callback();
-      return;
+// 让扩展页面自行关闭（service worker 无法使用 chrome.extension.getViews）
+// scope: 'popup' 关闭工具栏弹出页；'window' 关闭以独立窗口打开的 savetabs.html
+function closeExtensionView(scope) {
+  chrome.runtime.sendMessage({ type: 'close_extension_view', scope }, () => {
+    // 没有页面接收时会报错，忽略
+    chrome.runtime.lastError;
+  });
+}
+
+function getTargetTabId(tabId) {
+  if(tabId != null) return Promise.resolve(tabId);
+  return new Promise(resolve => {
+    chrome.tabs.query({active: true, lastFocusedWindow: true}, tabs => {
+      resolve(tabs && tabs[0] ? tabs[0].id : null);
+    });
+  });
+}
+
+function openSaveTabsWindow(config) {
+  chrome.windows.getLastFocused((w) => {
+    let currentThemeConfig = config.theme_inject.config;
+    let width =  currentThemeConfig.width
+                +currentThemeConfig.border_width*2
+                +currentThemeConfig.padding_width*2;
+    let height = currentThemeConfig.item_height*currentThemeConfig.item_show_count
+                +(currentThemeConfig.toolbar_height+10*2)
+                +currentThemeConfig.padding_width*2
+                +currentThemeConfig.border_width*2+10;
+
+    if(currentThemeConfig.statusbar_show == true) height += 30; // 底部状态栏
+
+    let offset = config.adjust_window_top; // 51
+
+    // 使用百分比
+    if(currentThemeConfig.width_fill == true) {
+      width =  w.width*currentThemeConfig.width_percentage/100;
+    }
+    if(currentThemeConfig.height_fill == true) {
+      height = (w.height-offset-28)*currentThemeConfig.height_percentage/100;
     }
 
-    // 这里还是专心执行脚本吧，避免混乱
-    // window.open toggle
-    // let windows = chrome.extension.getViews({type: 'tab'});
-    // if(windows.length > 0) {
-    //   windows.forEach(window => {
-    //     // 避免把 options 页面也给关闭了
-    //     if(window.location.href.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
-    //       window.close();
-    //     }
-    //   });
-    //   return;
-    // }
+    height += config.adjust_window_height; // 28
+    width += config.adjust_window_width;
 
+    // 水平位置
+    let left;
+    if(currentThemeConfig.position_horizontal_align == 'center') left = w.left+(w.width-width)/2+currentThemeConfig.position_horizontal_distance;
+    else if(currentThemeConfig.position_horizontal_align == 'left') left = w.left+currentThemeConfig.position_horizontal_distance;
+    else if(currentThemeConfig.position_horizontal_align == 'right') left = w.left+w.width-width-currentThemeConfig.position_horizontal_distance;
+    else left = w.left+(w.width-width)/2; // 不应该出现这种情况
+
+    // 垂直位置
+    let top;
+    if(currentThemeConfig.position_vertical_align == 'center') top = w.top+(w.height-offset-height)/2+offset+currentThemeConfig.position_vertical_distance;
+    else if(currentThemeConfig.position_vertical_align == 'top') top = w.top+currentThemeConfig.position_vertical_distance+offset;
+    else if(currentThemeConfig.position_vertical_align == 'bottom') top = w.top+w.height-height-currentThemeConfig.position_vertical_distance;
+    else top = w.top+(w.height-height)/2; // 不应该出现这种情况
+
+    // service worker 中没有 window.open，改用 chrome.windows.create（参数必须是整数）
+    chrome.windows.create({
+      url: SAVETABS_URL,
+      type: 'popup',
+      width: Math.round(width),
+      height: Math.round(height),
+      left: Math.round(left),
+      top: Math.round(top),
+      focused: true,
+    });
+  })
+}
+
+// 新建窗口，如果窗口存在，则关闭窗口
+function executeScript({tabId=null, onlyInjection=false, callback=undefined} = {}) {
+  getTargetTabId(tabId).then(targetTabId => {
+    if(targetTabId == null) throw new Error('no tab');
+    return chrome.scripting.executeScript({
+      target: { tabId: targetTabId },
+      files: ["js/injected_script.js"],
+    });
+  }).then(() => {
+    callback != undefined && callback();
+  }).catch(() => {
+    // 无法注入的页面（chrome:// 等），改为独立窗口打开
     if(onlyInjection) return;
 
     chrome.storage.local.get({'config': {}}, items => {
       if(items.config.theme_inject == undefined) {
-        window.open(chrome.extension.getURL("options.html"));
-        // window.open(chrome.extension.getURL("options.html"), "extension_popup", `width=200,height=200,left=0,top=0,menubar=no,status=no,scrollbars=no,resizable=no`);
-        // 不支持
-        // chrome.tabs.create({
-        //   url: chrome.extension.getURL("options.html"),
-        // });
+        chrome.tabs.create({ url: OPTIONS_URL });
         return;
       }
-
-      chrome.windows.getCurrent((w) => {
-        let currentThemeConfig = items.config.theme_inject.config;
-        let width =  currentThemeConfig.width
-                    +currentThemeConfig.border_width*2
-                    +currentThemeConfig.padding_width*2;
-        let height = currentThemeConfig.item_height*currentThemeConfig.item_show_count
-                    +(currentThemeConfig.toolbar_height+10*2)
-                    +currentThemeConfig.padding_width*2
-                    +currentThemeConfig.border_width*2+10;
-
-        if(currentThemeConfig.statusbar_show == true) height += 30; // 底部状态栏
-        // height += 28; // 窗口标题栏
-
-        // let left = w.left+(w.width-width)/2;
-        // let top = w.top+120;
-
-        // let offset = 79-28;// 浏览器标题栏 和 窗口标题栏 的编译叠加（不含书签栏）
-        let offset = items.config.adjust_window_top; // 51
-
-        // 使用百分比
-        if(currentThemeConfig.width_fill == true) {
-          width =  w.width*currentThemeConfig.width_percentage/100;
-        }
-        if(currentThemeConfig.height_fill == true) {
-          height = (w.height-offset-28)*currentThemeConfig.height_percentage/100;
-          // height += 28; // 窗口标题栏
-        }
-
-        height += items.config.adjust_window_height; // 28
-        width += items.config.adjust_window_width;
-
-        // 水平位置
-        // currentThemeConfig.position_horizontal_align='right';
-        let left;
-        if(currentThemeConfig.position_horizontal_align == 'center') left = w.left+(w.width-width)/2+currentThemeConfig.position_horizontal_distance;
-        else if(currentThemeConfig.position_horizontal_align == 'left') left = w.left+currentThemeConfig.position_horizontal_distance;
-        else if(currentThemeConfig.position_horizontal_align == 'right') left = w.left+w.width-width-currentThemeConfig.position_horizontal_distance;
-        else left = w.left+(w.width-width)/2; // 不应该出现这种情况
-
-        // 垂直位置
-        // currentThemeConfig.position_vertical_align='center';
-        // currentThemeConfig.position_vertical_align='top';
-        // currentThemeConfig.position_vertical_distance=10;
-        let top;
-        if(currentThemeConfig.position_vertical_align == 'center') top = w.top+(w.height-offset-height)/2+offset+currentThemeConfig.position_vertical_distance;
-        else if(currentThemeConfig.position_vertical_align == 'top') top = w.top+currentThemeConfig.position_vertical_distance+offset;
-        else if(currentThemeConfig.position_vertical_align == 'bottom') top = w.top+w.height-height-currentThemeConfig.position_vertical_distance;
-        else top = w.top+(w.height-height)/2; // 不应该出现这种情况
-
-        window.open(chrome.extension.getURL("savetabs.html"), "extension_popup", `width=${width},height=${height},left=${left},top=${top},menubar=no,status=no,scrollbars=no,resizable=no`);
-      })
+      openSaveTabsWindow(items.config);
     })
   })
 }
 
-// let showTabIndex = false;
-// let isShowIndex = false;
-// function toShowIndex(windowId) {
-//   // if( ! showTabIndex) return;
-
-//   // if(windowId == -1) return;
-//   if( ! (windowId >= 0)) return;
-
-//   isShowIndex = true;
-
-//   chrome.windows.get(windowId, {populate: true}, (window) => {
-//     let length = window.tabs.length;
-//     window.tabs.filter(tab => {
-//       return tab.status == 'complete'
-//           && ( tab.index+1 <= 8
-//               || tab.index+1 == length );
-//     }).forEach((tab) => {
-//       chrome.tabs.sendMessage(tab.id, {
-//         type: 'show-index',
-//         index: tab.index+1 > 9 ? 9 : tab.index+1,
-//       })
-//     })
-//   })
-// }
-// function toHideIndex(windowId, force=false) {
-//   // if( ! showTabIndex) return;
-
-//   if( ! isShowIndex && ! force) return;
-
-//   // if(windowId == -1) return;
-//   if( ! (windowId >= 0)) return;
-
-//   isShowIndex = false;
-
-//   chrome.windows.get(windowId, {populate: true}, (window) => {
-//     let length = window.tabs.length;
-//     window.tabs.filter(tab => {
-//       return tab.status == 'complete'
-//           && ( tab.index+1 <= 8
-//               || tab.index+1 == length );
-//     }).forEach((tab) => {
-//       chrome.tabs.sendMessage(tab.id, {
-//         type: 'hide-index'
-//       })
-//     })
-//   })
-// }
-
-let isFirstInstall = false;
 chrome.storage.local.get({'config': {}}, items => {
   if(items.config.popup == false) {
-    chrome.browserAction.setPopup({ popup: '' });
+    chrome.action.setPopup({ popup: '' });
   }
-
-  // 这个新版本的都弹出，往后的才不弹出
-  isFirstInstall = items.config.theme_popup == undefined;
 })
-// chrome.storage.sync.get({'config': {}}, items => {
-//   // if(items.config.show_tab_index) {
-//   //   showTabIndex = true;
-//   // }
-// })
 
+// service worker 会被回收，标签/窗口的激活顺序保存到 storage.session 中
 let activeTabs = new Set();
 let activeWindows = new Map();
 
-chrome.tabs.onCreated.addListener((tab)=>{
+const stateReady = new Promise(resolve => {
+  chrome.storage.session.get({'activeState': null}, items => {
+    let state = items.activeState;
+    if(state) {
+      activeTabs = new Set(state.tabs);
+      activeWindows = new Map(state.windows);
+    }
+    resolve();
+  })
+});
+
+function saveState() {
+  chrome.storage.session.set({'activeState': {
+    tabs: [...activeTabs],
+    windows: [...activeWindows],
+  }});
+}
+
+// 事件监听必须同步注册；处理时等待状态恢复后再修改
+function withState(fn) {
+  return (...args) => {
+    stateReady.then(() => {
+      fn(...args);
+      saveState();
+    });
+  };
+}
+
+chrome.tabs.onCreated.addListener(withState((tab)=>{
   activeTabs.add(tab.id);
   activeWindows.set(tab.windowId, tab.id);
-})
-chrome.tabs.onActivated.addListener(({tabId, windowId})=>{
+}))
+chrome.tabs.onActivated.addListener(withState(({tabId, windowId})=>{
   let currentWindowId = Array.from(activeWindows.keys()).pop();
   let activeTabId = activeWindows.get(windowId);
 
@@ -217,19 +195,19 @@ chrome.tabs.onActivated.addListener(({tabId, windowId})=>{
 
   activeTabs.delete(tabId);
   activeTabs.add(tabId);
-})
-chrome.tabs.onRemoved.addListener((tabId)=>{
+}))
+chrome.tabs.onRemoved.addListener(withState((tabId)=>{
   activeTabs.delete(tabId);
-})
-chrome.tabs.onMoved.addListener((tabId) => {
-  activeTabs.delete(tabId);
-  activeTabs.add(tabId);
-})
-chrome.tabs.onDetached.addListener((tabId) => {
+}))
+chrome.tabs.onMoved.addListener(withState((tabId) => {
   activeTabs.delete(tabId);
   activeTabs.add(tabId);
-})
-chrome.windows.onFocusChanged.addListener((windowId)=>{
+}))
+chrome.tabs.onDetached.addListener(withState((tabId) => {
+  activeTabs.delete(tabId);
+  activeTabs.add(tabId);
+}))
+chrome.windows.onFocusChanged.addListener(withState((windowId)=>{
   let tabId = activeWindows.get(windowId);
   if(tabId != undefined) {
     activeTabs.delete(tabId);
@@ -239,18 +217,44 @@ chrome.windows.onFocusChanged.addListener((windowId)=>{
     activeWindows.delete(windowId);
     activeWindows.set(windowId, tabId);
   }
-
-  // if(showTabIndex) {
-  //   toHideIndex(
-  //     windowId == -1 || activeWindows.size == 1
-  //   ? Array.from(activeWindows.keys()).reverse()[0]
-  //   : Array.from(activeWindows.keys()).reverse()[1]
-  //   );
-  // }
-})
-chrome.windows.onRemoved.addListener((windowId)=>{
+}))
+chrome.windows.onRemoved.addListener(withState((windowId)=>{
   activeWindows.delete(windowId);
-})
+}))
+
+// 剪贴板操作需要 DOM，放到 offscreen 文档中执行
+let creatingOffscreen = null;
+async function ensureOffscreen() {
+  if(await chrome.offscreen.hasDocument()) return;
+  if( ! creatingOffscreen) {
+    creatingOffscreen = chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['CLIPBOARD'],
+      justification: 'Copy URLs to clipboard',
+    }).finally(() => {
+      creatingOffscreen = null;
+    });
+  }
+  await creatingOffscreen;
+}
+
+function copyToClipboard(request) {
+  ensureOffscreen().then(() => {
+    return chrome.runtime.sendMessage({ type: 'offscreen_copy', data: request.data });
+  }).then((res) => {
+    if(res) {
+      chrome.runtime.sendMessage({
+        type: 'copySuccessfully',
+        data: request.data,
+        count: request.count,
+      }, () => chrome.runtime.lastError);
+    }
+  }).catch(() => {});
+}
+
+function isSaveTabsWindow(sender) {
+  return sender.frameId == 0 && sender.url && sender.url.indexOf(SAVETABS_URL) == 0;
+}
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if(request.type == 'download') {
@@ -258,9 +262,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     let tabs = request.tabs;
     generate(filename, tabs);
   } else if(request.type == 'getActiveTabIds') {
-    sendResponse([...activeTabs]);
+    stateReady.then(() => sendResponse([...activeTabs]));
+    return true; // 异步响应
   } else if(request.type == 'getActiveWindowIds') {
-    sendResponse([...activeWindows.keys()]);
+    stateReady.then(() => sendResponse([...activeWindows.keys()]));
+    return true; // 异步响应
   } else if(request.type == 'exchangeTab') {
     let target = request.target;
     let destination = request.destination;
@@ -293,89 +299,26 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   } else if(request.type == 'closeExtension') {
     // 弹出菜单没有tab
     if(sender.tab == undefined) {
-      let windows = chrome.extension.getViews({type: 'popup'});
-      windows.forEach(window => window.close());
+      closeExtensionView('popup');
       return;
     }
 
-    // window.open 关闭整个窗口
-    // if(sender.frameId == 0) { // 点击遮罩也是 frameId = 0，所以不能用这个做判断
-    if(sender.frameId == 0 && sender.url.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
-      let windows = chrome.extension.getViews({type: 'tab'});
-      windows.forEach(window => {
-        // 避免把 options 页面也给关闭了
-        if(window.location.href.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
-          window.close();
-        }
-      });
-      // 这个有可能关不了 Tabs cannot be edited right now (user may be dragging a tab)
-      // chrome.tabs.remove(sender.tab.id);
-      // 下面这个可能会把 options 页面也给关了
-      // let windows = chrome.extension.getViews({type: 'tab'});
-      // windows.forEach(window => window.close());
+    // 独立窗口打开的 savetabs.html，关闭整个窗口
+    if(isSaveTabsWindow(sender)) {
+      closeExtensionView('window');
       return;
     }
 
     executeScript({tabId: sender.tab.id});
-
-    // 关闭 inject-script 创建的窗口
-    // chrome.storage.local.get({'info': {}}, items => {
-    //   if(items.info.keepOpen) return;
-    //   executeScript({tabId: sender.tab.id});
-    // });
-    // chrome.storage.local.remove('info', () => {
-    //   executeScript({tabId: sender.tab.id});
-    // });
   } else if(request.type == 'inject') {
     executeScript();
   }
-  // else if(request.type == 'to-show-index') {
-  //   if(showTabIndex) {
-  //     toShowIndex(sender.tab.windowId);
-  //   }
-  // } else if(request.type == 'to-hide-index') {
-  //   if(showTabIndex) {
-  //     toHideIndex(sender.tab.windowId, true);
-  //   }
-  // }
   else if(request.type == 'global_data_change') {
     // sendMessage 应用本身是收不到的，所以要让 background.js 来实现广播
     request.type = 'data_change';
-    chrome.runtime.sendMessage(request);
+    chrome.runtime.sendMessage(request, () => chrome.runtime.lastError);
   } else if(request.type == 'copy') {
-    // 不行，DOMException: Document is not focused
-    // navigator.clipboard.writeText(request.data).then((s) => {
-    //   console.log('00000000000001', s, request);
-    // }).catch((s) => {
-    //   console.log('00000000000002', s, request);
-    // })
-
-    // 不行 DOMException: Document is not focused
-    // navigator.clipboard.writeText(request.data).then((s) => {
-    //     console.log('00000000000001', s, request)
-    // }, (s) => {
-    //     console.log('00000000000002', s, request)
-    // });
-
-    // 可行
-    var input = document.createElement('textarea');
-    document.body.appendChild(input);
-    input.value = request.data;
-    input.focus();
-    input.select();
-    try {
-      let res = document.execCommand('Copy');
-      if(res) {
-        chrome.runtime.sendMessage({
-          type: 'copySuccessfully',
-          data: request.data,
-          count: request.count,
-        })
-      }
-    }/* catch(e) {
-    } */finally {
-      input.remove();
-    }
+    copyToClipboard(request);
   } else if(request.type == 'restartExtension') {
     // 弹出菜单没有tab
     // 不应该出现
@@ -383,16 +326,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return;
     }
 
-    // window.open 关闭整个窗口
-    // if(sender.frameId == 0) { // 点击遮罩也是 frameId = 0，所以不能用这个做判断
-    if(sender.frameId == 0 && sender.url.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
-      let windows = chrome.extension.getViews({type: 'tab'});
-      windows.forEach(window => {
-        // 避免把 options 页面也给关闭了
-        if(window.location.href.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
-          window.close();
-        }
-      });
+    // 独立窗口打开的 savetabs.html，关闭整个窗口
+    if(isSaveTabsWindow(sender)) {
+      closeExtensionView('window');
 
       // 重启
       chrome.storage.local.set({'info': {
@@ -415,7 +351,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 })
 
-chrome.browserAction.onClicked.addListener(() => {
+chrome.action.onClicked.addListener(() => {
   // 在 window.open 模式下监听不到
   executeScript();
 })
@@ -451,7 +387,6 @@ chrome.commands.onCommand.addListener(command => {
           add_type: type,
         }}, () => {
           executeScript();
-          // executeScript({onlyInjection: true});
         });
       } else if(result.isActive){
         chrome.runtime.sendMessage({ type: 'to_add', workspace: type})
@@ -461,12 +396,10 @@ chrome.commands.onCommand.addListener(command => {
 })
 
 chrome.runtime.onInstalled.addListener(() => {
-  if(isFirstInstall) {
-    chrome.tabs.create({
-      url: chrome.extension.getURL("options.html"),
-    });
-  }
+  // 这个新版本的都弹出，往后的才不弹出
+  chrome.storage.local.get({'config': {}}, items => {
+    if(items.config.theme_popup == undefined) {
+      chrome.tabs.create({ url: OPTIONS_URL });
+    }
+  })
 })
-
-// 插件刷新、升级、安装、浏览器重启，该脚本都会重新执行，临时变量会丢失，所以也不用太过于担心数据量的问题
-// alert('hello background.js')

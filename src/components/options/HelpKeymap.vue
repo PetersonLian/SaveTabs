@@ -138,7 +138,7 @@
         <!-- <el-table-column :label="lang('operate')" prop="description"> -->
         <el-table-column :label="lang('operate')">
           <template slot-scope="scope">
-            {{ scope.row.name == '_execute_browser_action' ? lang('open_extension') : scope.row.description }}
+            {{ scope.row.name == '_execute_action' ? lang('open_extension') : scope.row.description }}
           </template>
         </el-table-column>
       </el-table>

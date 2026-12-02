@@ -1249,7 +1249,7 @@ export default {
     popupChange() {
       this.localConfig.popup = ! this.localConfig.popup;
       chrome.storage.local.set({'config': this.localConfig}, () => {
-        chrome.browserAction.setPopup({ popup: this.localConfig.popup ? chrome.extension.getURL("savetabs.html") : ''})
+        chrome.action.setPopup({ popup: this.localConfig.popup ? chrome.runtime.getURL("savetabs.html") : ''})
 
         if( ! this.localConfig.popup) {
           chrome.runtime.sendMessage({
@@ -1509,16 +1509,27 @@ export default {
       let tab = tabs[0];
 
       // window.open 不允许添加
-      if(tab.url.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
+      if(tab.url.indexOf(chrome.runtime.getURL("savetabs.html")) == 0) {
         this.limited = true;
       }
+
+      // 页面运行形态：工具栏弹出页 / 独立窗口 / 注入的 iframe
+      // （MV3 的 service worker 不能用 getViews 关闭页面，改为由页面自己关闭）
+      let viewType = window.top !== window
+                    ? 'iframe'
+                    : (location.href.indexOf(chrome.runtime.getURL("savetabs.html")) == 0
+                       && tab.url.indexOf(chrome.runtime.getURL("savetabs.html")) == 0
+                       ? 'window'
+                       : 'popup');
 
       // 单点打开
       chrome.runtime.sendMessage({ type: 'closeOther',})
       // 监听特殊事件
       chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-        if(request.type == 'closeOther') {
-          if(tab.url.indexOf(chrome.extension.getURL("savetabs.html")) == 0) {
+        if(request.type == 'close_extension_view') {
+          if(request.scope == viewType) window.close();
+        } else if(request.type == 'closeOther') {
+          if(tab.url.indexOf(chrome.runtime.getURL("savetabs.html")) == 0) {
             // 弹出式窗口得自己关，closeExtension 会把所有 popup 都给关了
             // 无法区分 window.open，这里关闭也什么问题（有可能是 url 直接打开的，不会是 popup）
             window.close()
